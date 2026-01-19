@@ -1,0 +1,8 @@
+# Ignore large datasets
+data/*.csv
+data/*.zip
+
+# Python
+__pycache__/
+.ipynb_checkpoints/
+*.pyc
