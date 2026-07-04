@@ -1,4 +1,7 @@
-pandas
-numpy
+flask
+flask-cors
+sentence-transformers
 scikit-learn
 nltk
+numpy
+pandas

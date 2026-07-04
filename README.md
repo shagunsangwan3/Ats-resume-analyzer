@@ -29,14 +29,25 @@ to automatically screen resumes against job descriptions.
 
 ---
 
-## 🖥️ Frontend
+## 🖥️ Frontend + Backend
 
-A standalone, in-browser frontend lives in [`frontend/index.html`](frontend/index.html). Open it directly in a browser — no build step or server required.
+**Frontend** ([`frontend/index.html`](frontend/index.html)) — open directly in a browser, no build step required.
+
+**Backend** ([`app.py`](app.py)) — a Flask API exposing `POST /analyze`, which runs the notebook's real matching logic: sentence-transformer embeddings (`all-MiniLM-L6-v2`) + cosine similarity for the match score, and word/phrase-boundary skill extraction for the resume/job/missing skill lists.
+
+### Run it
+
+```bash
+pip install -r requirements.txt
+python app.py
+```
+
+This starts the API at `http://localhost:5000`. Then just open `frontend/index.html` in a browser — it automatically calls the backend for scoring. If the backend isn't running, it falls back to a lightweight in-browser approximation so the UI still works standalone.
 
 **Features**
-- Upload a resume and job description as **PDF, DOCX, or TXT** (parsed entirely client-side), or paste text directly
-- Runs a scan animation, then shows a match score, resume skills detected, job-required skills, and missing skills
-- Matching runs fully in-browser via word/phrase-boundary skill extraction + cosine similarity over word frequencies — a lightweight JS approximation of the sentence-transformer logic in the notebook
+- Upload a resume and job description as **PDF, DOCX, or TXT** (parsed client-side), or paste text directly
+- Real match score from sentence-transformer embeddings when the backend is running, with an automatic local fallback
+- Scan animation, then a match score, resume skills detected, job-required skills, and missing skills
 - Black-and-white, terminal-inspired UI
 
 **Upload and scan**
@@ -47,13 +58,9 @@ A standalone, in-browser frontend lives in [`frontend/index.html`](frontend/inde
 
 ![Scan results](docs/screenshots/scan-results.png)
 
-### Connecting to the real ML model
+### Deploying
 
-The frontend currently approximates the notebook's matching logic in JavaScript so it works standalone. To use the actual sentence-transformer model instead:
-
-1. Build out `app.py` as a Flask API exposing an `/analyze` endpoint that runs the notebook's `analyze_match` logic (sentence-transformer embeddings + cosine similarity)
-2. Update the frontend's scan handler to `fetch("/analyze", {...})` with the resume/job text instead of computing the score locally
-3. Everything else (UI, upload parsing, results display) stays the same
+To use this beyond your own machine, deploy `app.py` (e.g. Render, Railway, Fly.io) and update `API_BASE` near the top of the `<script>` in `frontend/index.html` to point at the deployed URL.
 
 ---
 

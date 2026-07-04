@@ -219,7 +219,7 @@
   </div>
 
   <footer>
-    <b>How the scan works:</b> upload a PDF, DOCX, or TXT (or just paste text) — the file is parsed entirely in-browser, cleaned (URLs, emails, numbers, symbols stripped), matched against a fixed skill vocabulary, and compared using an in-browser cosine-similarity score over word frequencies. This is a lightweight stand-in for the sentence-transformer embeddings used in the project's notebook. Wire this UI up to a real backend (e.g. a Flask <code>app.py</code> exposing <code>/analyze</code>) to swap in the full ML model without changing anything here — files would then upload to the server for parsing instead of in the browser.
+    <b>How the scan works:</b> upload a PDF, DOCX, or TXT (or just paste text) — files are parsed entirely in-browser. The extracted text is sent to a Flask backend (<code>app.py</code>) that computes the real match score using sentence-transformer embeddings and cosine similarity, matching the logic in the project's notebook. If the backend isn't running, the scan automatically falls back to a lightweight in-browser approximation instead. Run <code>python app.py</code> locally (see README) to enable the full ML-scored version.
   </footer>
 </div>
 
@@ -421,7 +421,46 @@ document.getElementById("resetBtn").addEventListener("click", ()=>{
   document.getElementById("statusHint").textContent = "";
 });
 
-document.getElementById("scanBtn").addEventListener("click", ()=>{
+const API_BASE = "http://localhost:5000"; // set to your deployed backend URL if not running locally
+
+async function callBackend(resumeText, jobText){
+  const controller = new AbortController();
+  const timeout = setTimeout(()=>controller.abort(), 6000);
+  try{
+    const res = await fetch(API_BASE + "/analyze", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({resume_text: resumeText, job_text: jobText}),
+      signal: controller.signal
+    });
+    clearTimeout(timeout);
+    if(!res.ok) throw new Error("Backend responded with an error");
+    const data = await res.json();
+    if(data.error) throw new Error(data.error);
+    return {
+      score: Math.round(data.match_score),
+      resumeSkills: data.resume_skills,
+      jobSkills: data.job_skills,
+      missing: data.missing_skills,
+      engine: "ml"
+    };
+  } catch(err){
+    clearTimeout(timeout);
+    return null; // signal caller to fall back to local computation
+  }
+}
+
+function computeLocally(resumeText, jobText){
+  const resumeSkills = extractSkills(resumeText);
+  const jobSkills = extractSkills(jobText);
+  const missing = jobSkills.filter(s=>!resumeSkills.includes(s));
+  const freqA = termFreq(tokenize(resumeText));
+  const freqB = termFreq(tokenize(jobText));
+  const score = Math.round(cosineSim(freqA, freqB)*100);
+  return {score, resumeSkills, jobSkills, missing, engine: "local"};
+}
+
+document.getElementById("scanBtn").addEventListener("click", async ()=>{
   const resumeText = document.getElementById("resumeInput").value.trim();
   const jobText = document.getElementById("jobInput").value.trim();
   const hint = document.getElementById("statusHint");
@@ -430,7 +469,7 @@ document.getElementById("scanBtn").addEventListener("click", ()=>{
     hint.textContent = "Paste both a resume and a job description first.";
     return;
   }
-  hint.textContent = "";
+  hint.textContent = "Scanning...";
 
   const btn = document.getElementById("scanBtn");
   btn.disabled = true;
@@ -441,27 +480,28 @@ document.getElementById("scanBtn").addEventListener("click", ()=>{
   document.getElementById("scanA").classList.add("active");
   document.getElementById("scanB").classList.add("active");
 
-  setTimeout(()=>{
-    const resumeSkills = extractSkills(resumeText);
-    const jobSkills = extractSkills(jobText);
-    const missing = jobSkills.filter(s=>!resumeSkills.includes(s));
+  const [backendResult] = await Promise.all([
+    callBackend(resumeText, jobText),
+    new Promise(resolve=>setTimeout(resolve, 950)) // keep the scan animation feeling deliberate
+  ]);
 
-    const freqA = termFreq(tokenize(resumeText));
-    const freqB = termFreq(tokenize(jobText));
-    const score = Math.round(cosineSim(freqA, freqB)*100);
+  const result = backendResult || computeLocally(resumeText, jobText);
 
-    renderTags("resumeSkills", resumeSkills, "No listed skills detected");
-    renderTags("jobSkills", jobSkills, "No listed skills detected");
-    renderTags("missingSkills", missing, "Nothing missing — full coverage");
+  renderTags("resumeSkills", result.resumeSkills, "No listed skills detected");
+  renderTags("jobSkills", result.jobSkills, "No listed skills detected");
+  renderTags("missingSkills", result.missing, "Nothing missing — full coverage");
 
-    const [title, desc] = verdictFor(score);
-    document.getElementById("verdictTitle").textContent = title;
-    document.getElementById("verdictDesc").textContent = desc;
+  const [title, desc] = verdictFor(result.score);
+  document.getElementById("verdictTitle").textContent = title;
+  document.getElementById("verdictDesc").textContent = desc;
 
-    animateGauge(score);
-    document.getElementById("results").classList.add("show");
-    btn.disabled = false;
-  }, 950);
+  hint.textContent = result.engine === "ml"
+    ? "Scored using the sentence-transformer backend."
+    : "Backend not reachable — scored using the local in-browser approximation.";
+
+  animateGauge(result.score);
+  document.getElementById("results").classList.add("show");
+  btn.disabled = false;
 });
 </script>
 </body>
