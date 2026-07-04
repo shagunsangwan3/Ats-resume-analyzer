@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ATS Scan — Resume ↔ Job Match Analyzer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
+<style>
+  :root{
+    --bg: #050505;
+    --surface: #111111;
+    --surface-2: #1A1A1A;
+    --line: #2C2C2C;
+    --text: #F5F5F5;
+    --muted: #8A8A8A;
+    --accent: #FFFFFF;
+    --accent-glow: rgba(255,255,255,0.28);
+    --resume-c: #D4D4D4;
+    --job-c: #FFFFFF;
+    --missing-c: #FFFFFF;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--text);font-family:'Inter',sans-serif;}
+  .wrap{max-width:1080px;margin:0 auto;padding:48px 24px 80px;}
+
+  /* header */
+  .eyebrow{
+    font-family:'JetBrains Mono',monospace;
+    font-size:12px;letter-spacing:.18em;text-transform:uppercase;
+    color:var(--accent);display:flex;align-items:center;gap:10px;margin-bottom:14px;
+  }
+  .eyebrow::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 8px var(--accent-glow);}
+  h1{
+    font-family:'Space Grotesk',sans-serif;font-weight:600;
+    font-size:clamp(28px,4vw,42px);line-height:1.1;margin:0 0 12px;letter-spacing:-.01em;
+  }
+  .sub{color:var(--muted);font-size:15px;max-width:560px;line-height:1.55;margin-bottom:40px;}
+  .sub b{color:var(--text);font-weight:600;}
+
+  /* panels */
+  .panels{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden;position:relative;}
+  @media(max-width:720px){.panels{grid-template-columns:1fr;}}
+  .panel{background:var(--surface);position:relative;overflow:hidden;}
+  .panel-head{
+    display:flex;align-items:center;justify-content:space-between;
+    padding:12px 16px;border-bottom:1px solid var(--line);
+    font-family:'JetBrains Mono',monospace;font-size:11.5px;letter-spacing:.06em;color:var(--muted);
+  }
+  .panel-head span.tag{color:var(--resume-c);}
+  .panel-head span.tag.job{color:var(--accent);}
+  .dots{display:flex;gap:5px;}
+  .dots i{width:7px;height:7px;border-radius:50%;background:var(--line);display:block;}
+  .upload-row{display:flex;align-items:center;gap:10px;padding:12px 16px 0;flex-wrap:wrap;}
+  .upload-btn{
+    font-family:'JetBrains Mono',monospace;font-size:12px;letter-spacing:.02em;
+    background:var(--surface-2);border:1px solid rgba(255,255,255,.22);color:var(--resume-c);
+    padding:7px 12px;border-radius:6px;cursor:pointer;display:inline-flex;align-items:center;gap:7px;
+    transition:border-color .15s ease, color .15s ease;
+  }
+  .upload-btn:hover{border-color:var(--resume-c);}
+  .upload-btn.job{border-color:rgba(255,255,255,.55);color:var(--accent);}
+  .upload-btn.job:hover{border-color:var(--accent);}
+  .upload-hint{color:var(--muted);font-size:10.5px;}
+  .upload-status{font-family:'JetBrains Mono',monospace;font-size:11.5px;color:var(--muted);}
+  .upload-status.ok{color:var(--resume-c);}
+  .upload-status.err{color:var(--missing-c);}
+  textarea{
+    width:100%;height:190px;resize:vertical;background:transparent;border:none;outline:none;
+    color:var(--text);font-family:'JetBrains Mono',monospace;font-size:13px;line-height:1.6;
+    padding:16px;caret-color:var(--accent);
+  }
+  textarea::placeholder{color:#555555;}
+  .scanline{position:absolute;left:0;right:0;height:2px;top:0;
+    background:linear-gradient(90deg, transparent, var(--accent), transparent);
+    box-shadow:0 0 16px 3px var(--accent-glow);opacity:0;pointer-events:none;
+  }
+  .scanline.active{animation:sweep 1.1s ease-in-out;}
+  @keyframes sweep{
+    0%{top:0;opacity:0;}
+    8%{opacity:1;}
+    92%{opacity:1;}
+    100%{top:100%;opacity:0;}
+  }
+
+  /* controls */
+  .controls{display:flex;align-items:center;gap:14px;margin-top:22px;flex-wrap:wrap;}
+  button{
+    font-family:'JetBrains Mono',monospace;font-size:13px;letter-spacing:.04em;
+    border-radius:7px;border:1px solid var(--line);cursor:pointer;transition:all .15s ease;
+  }
+  #scanBtn{
+    background:var(--accent);color:#050505;border:none;font-weight:600;
+    padding:12px 22px;box-shadow:0 0 0 rgba(255,180,84,0);
+  }
+  #scanBtn:hover{box-shadow:0 0 22px var(--accent-glow);transform:translateY(-1px);}
+  #scanBtn:disabled{opacity:.5;cursor:not-allowed;transform:none;box-shadow:none;}
+  #sampleBtn, #resetBtn{
+    background:transparent;color:var(--muted);padding:11px 16px;
+  }
+  #sampleBtn:hover, #resetBtn:hover{color:var(--text);border-color:#4A4A4A;}
+  .hint{font-size:12px;color:var(--muted);font-family:'JetBrains Mono',monospace;}
+
+  /* results */
+  #results{margin-top:44px;display:none;}
+  #results.show{display:block;animation:rise .5s ease both;}
+  @keyframes rise{from{opacity:0;transform:translateY(14px);}to{opacity:1;transform:translateY(0);}}
+
+  .result-top{display:grid;grid-template-columns:200px 1fr;gap:32px;align-items:center;margin-bottom:36px;}
+  @media(max-width:640px){.result-top{grid-template-columns:1fr;}}
+  .gauge-wrap{position:relative;width:180px;height:180px;}
+  .gauge-num{
+    position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  }
+  .gauge-num .pct{font-family:'Space Grotesk',sans-serif;font-size:38px;font-weight:700;color:var(--text);}
+  .gauge-num .lbl{font-family:'JetBrains Mono',monospace;font-size:10px;color:var(--muted);letter-spacing:.14em;text-transform:uppercase;margin-top:2px;}
+
+  .verdict-title{font-family:'Space Grotesk',sans-serif;font-size:20px;font-weight:600;margin:0 0 8px;}
+  .verdict-desc{color:var(--muted);font-size:14.5px;line-height:1.6;max-width:480px;}
+
+  .ledger{display:grid;grid-template-columns:1fr 1fr 1fr;gap:1px;background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden;}
+  @media(max-width:760px){.ledger{grid-template-columns:1fr;}}
+  .col{background:var(--surface);padding:20px;}
+  .col h3{
+    font-family:'JetBrains Mono',monospace;font-size:11.5px;letter-spacing:.1em;text-transform:uppercase;
+    margin:0 0 14px;display:flex;align-items:center;gap:8px;
+  }
+  .col h3 i{width:6px;height:6px;border-radius:50%;display:inline-block;}
+  .col.resume h3 i{background:var(--resume-c);}
+  .col.job h3 i{background:var(--accent);}
+  .col.missing h3 i{background:transparent;border:1.5px solid var(--missing-c);width:5px;height:5px;}
+  .col.resume h3{color:var(--resume-c);}
+  .col.job h3{color:var(--accent);}
+  .col.missing h3{color:var(--missing-c);}
+  .tags{display:flex;flex-wrap:wrap;gap:7px;}
+  .tag{
+    font-family:'JetBrains Mono',monospace;font-size:12px;padding:5px 10px;border-radius:5px;
+    background:var(--surface-2);border:1px solid var(--line);color:var(--text);
+  }
+  .col.resume .tag{border-color:rgba(255,255,255,.22);}
+  .col.job .tag{border-color:rgba(255,255,255,.55);}
+  .col.missing .tag{background:#FFFFFF;color:#050505;font-weight:600;border-color:#FFFFFF;}
+  .empty{color:var(--muted);font-size:12.5px;font-family:'JetBrains Mono',monospace;}
+
+  footer{margin-top:56px;padding-top:20px;border-top:1px solid var(--line);color:var(--muted);font-size:12px;font-family:'JetBrains Mono',monospace;line-height:1.7;}
+  footer b{color:var(--text);}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="eyebrow">ATS SCAN · v1</div>
+  <h1>Resume ↔ Job Match Analyzer</h1>
+  <p class="sub">Paste a resume and a job description. The scanner extracts skills from both, compares overlap, and surfaces a <b>match score</b> plus exactly what's missing — the same logic recruiters' screening software runs on you.</p>
+
+  <div class="panels" id="panels">
+    <div class="panel">
+      <div class="scanline" id="scanA"></div>
+      <div class="panel-head"><span class="tag">RESUME.TXT</span><div class="dots"><i></i><i></i><i></i></div></div>
+      <div class="upload-row">
+        <label class="upload-btn" for="resumeFile">⇧ Upload resume <span class="upload-hint">.pdf .docx .txt</span></label>
+        <input type="file" id="resumeFile" accept=".pdf,.docx,.txt" hidden>
+        <span class="upload-status" id="resumeFileStatus"></span>
+      </div>
+      <textarea id="resumeInput" placeholder="Or paste resume text here..."></textarea>
+    </div>
+    <div class="panel">
+      <div class="scanline" id="scanB"></div>
+      <div class="panel-head"><span class="tag job">JOB_DESC.TXT</span><div class="dots"><i></i><i></i><i></i></div></div>
+      <div class="upload-row">
+        <label class="upload-btn job" for="jobFile">⇧ Upload job desc <span class="upload-hint">.pdf .docx .txt</span></label>
+        <input type="file" id="jobFile" accept=".pdf,.docx,.txt" hidden>
+        <span class="upload-status" id="jobFileStatus"></span>
+      </div>
+      <textarea id="jobInput" placeholder="Or paste job description text here..."></textarea>
+    </div>
+  </div>
+
+  <div class="controls">
+    <button id="scanBtn">▶ Run Scan</button>
+    <button id="sampleBtn">Load sample pair</button>
+    <button id="resetBtn">Reset</button>
+    <span class="hint" id="statusHint"></span>
+  </div>
+
+  <div id="results">
+    <div class="result-top">
+      <div class="gauge-wrap">
+        <svg width="180" height="180" viewBox="0 0 180 180">
+          <circle cx="90" cy="90" r="78" fill="none" stroke="#1A1A1A" stroke-width="12"/>
+          <circle id="gaugeArc" cx="90" cy="90" r="78" fill="none" stroke="#FFFFFF" stroke-width="12"
+                  stroke-linecap="round" transform="rotate(-90 90 90)"
+                  stroke-dasharray="490" stroke-dashoffset="490"/>
+        </svg>
+        <div class="gauge-num"><div class="pct" id="pctNum">0%</div><div class="lbl">Match score</div></div>
+      </div>
+      <div>
+        <div class="verdict-title" id="verdictTitle">—</div>
+        <div class="verdict-desc" id="verdictDesc">Run a scan to see the verdict.</div>
+      </div>
+    </div>
+
+    <div class="ledger">
+      <div class="col resume">
+        <h3><i></i>Resume skills detected</h3>
+        <div class="tags" id="resumeSkills"></div>
+      </div>
+      <div class="col job">
+        <h3><i></i>Job required skills</h3>
+        <div class="tags" id="jobSkills"></div>
+      </div>
+      <div class="col missing">
+        <h3><i></i>Missing skills</h3>
+        <div class="tags" id="missingSkills"></div>
+      </div>
+    </div>
+  </div>
+
+  <footer>
+    <b>How the scan works:</b> upload a PDF, DOCX, or TXT (or just paste text) — the file is parsed entirely in-browser, cleaned (URLs, emails, numbers, symbols stripped), matched against a fixed skill vocabulary, and compared using an in-browser cosine-similarity score over word frequencies. This is a lightweight stand-in for the sentence-transformer embeddings used in the project's notebook. Wire this UI up to a real backend (e.g. a Flask <code>app.py</code> exposing <code>/analyze</code>) to swap in the full ML model without changing anything here — files would then upload to the server for parsing instead of in the browser.
+  </footer>
+</div>
+
+<script>
+const skillKeywords = [
+  "python","java","c++","c","javascript","html","css",
+  "sql","mysql","postgresql","mongodb",
+  "pandas","numpy","matplotlib","seaborn",
+  "machine learning","deep learning","ml","dl",
+  "tensorflow","pytorch","scikit-learn","sklearn",
+  "excel","power bi","powerbi","tableau",
+  "nlp","computer vision",
+  "flask","django","rest api","api",
+  "aws","azure","gcp","docker","kubernetes"
+];
+
+const stopwords = new Set(("a about above after again against all am an and any are as at be because been before being below between both but by could did do does doing down during each few for from further had has have having he her here hers herself him himself his how i if in into is it its itself just me more most my myself no nor not now of off on once only or other our ours ourselves out over own same she should so some such than that the their theirs them themselves then there these they this those through to too under until up very was we were what when where which while who whom why will with you your yours yourself yourselves").split(" "));
+
+function cleanText(text){
+  return text
+    .replace(/\S+@\S+/g," ")
+    .replace(/http\S+/g," ")
+    .replace(/\d+/g," ")
+    .toLowerCase();
+}
+
+function extractSkills(rawText){
+  const cleaned = cleanText(rawText);
+  // Tokenize on everything except letters, digits, '+' (keeps "c++") and '-' (keeps "scikit-learn")
+  const tokens = cleaned.split(/[^a-z0-9+\-]+/).filter(Boolean);
+  const tokenSet = new Set(tokens);
+  const normalized = " " + tokens.join(" ") + " ";
+
+  const found = new Set();
+  skillKeywords.forEach(skill=>{
+    if(skill.includes(" ")){
+      // multi-word skill (e.g. "power bi", "machine learning") — match as a whole phrase
+      if(normalized.includes(" " + skill + " ")) found.add(skill);
+    } else {
+      // single-word skill — must match a whole token, not a substring of another word
+      if(tokenSet.has(skill)) found.add(skill);
+    }
+  });
+  return Array.from(found).sort();
+}
+
+function tokenize(rawText){
+  return cleanText(rawText)
+    .replace(/[^a-z\s]/g," ")
+    .split(/\s+/)
+    .filter(w=>w.length>2 && !stopwords.has(w));
+}
+
+function termFreq(tokens){
+  const freq = {};
+  tokens.forEach(t=>freq[t]=(freq[t]||0)+1);
+  return freq;
+}
+
+function cosineSim(freqA, freqB){
+  const keys = new Set([...Object.keys(freqA), ...Object.keys(freqB)]);
+  let dot=0, magA=0, magB=0;
+  keys.forEach(k=>{
+    const a = freqA[k]||0, b = freqB[k]||0;
+    dot += a*b; magA += a*a; magB += b*b;
+  });
+  if(magA===0 || magB===0) return 0;
+  return dot / (Math.sqrt(magA)*Math.sqrt(magB));
+}
+
+function verdictFor(score){
+  if(score >= 70) return ["Strong match","This resume covers most of what the role is screening for. Minor gaps at most."];
+  if(score >= 40) return ["Partial match","Solid overlap, but a few core skills the job asks for aren't showing up in the resume yet."];
+  return ["Weak match","Limited overlap between the two. Worth tailoring the resume before applying."];
+}
+
+function animateGauge(score){
+  const circumference = 2*Math.PI*78;
+  const arc = document.getElementById("gaugeArc");
+  arc.style.transition = "none";
+  arc.setAttribute("stroke-dasharray", circumference);
+  arc.setAttribute("stroke-dashoffset", circumference);
+  requestAnimationFrame(()=>{
+    arc.style.transition = "stroke-dashoffset 1s cubic-bezier(.2,.7,.3,1)";
+    const offset = circumference - (score/100)*circumference;
+    arc.setAttribute("stroke-dashoffset", offset);
+  });
+
+  const numEl = document.getElementById("pctNum");
+  const start = performance.now();
+  const duration = 900;
+  function step(now){
+    const t = Math.min(1, (now-start)/duration);
+    const val = Math.round(t*score);
+    numEl.textContent = val + "%";
+    if(t<1) requestAnimationFrame(step);
+  }
+  requestAnimationFrame(step);
+}
+
+function renderTags(containerId, items, emptyMsg){
+  const el = document.getElementById(containerId);
+  el.innerHTML = "";
+  if(items.length===0){
+    el.innerHTML = `<span class="empty">${emptyMsg}</span>`;
+    return;
+  }
+  items.forEach(s=>{
+    const span = document.createElement("span");
+    span.className = "tag";
+    span.textContent = s;
+    el.appendChild(span);
+  });
+}
+
+if(window.pdfjsLib){
+  pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+}
+
+async function extractFromPdf(arrayBuffer){
+  const pdf = await pdfjsLib.getDocument({data: arrayBuffer}).promise;
+  let text = "";
+  for(let i=1; i<=pdf.numPages; i++){
+    const page = await pdf.getPage(i);
+    const content = await page.getTextContent();
+    text += content.items.map(it=>it.str).join(" ") + "\n";
+  }
+  return text;
+}
+
+async function extractFromDocx(arrayBuffer){
+  const result = await mammoth.extractRawText({arrayBuffer});
+  return result.value;
+}
+
+function extractFromTxt(file){
+  return new Promise((resolve, reject)=>{
+    const reader = new FileReader();
+    reader.onload = ()=>resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsText(file);
+  });
+}
+
+async function handleFileUpload(file, textareaId, statusId){
+  const status = document.getElementById(statusId);
+  const textarea = document.getElementById(textareaId);
+  status.textContent = "Reading " + file.name + " ...";
+  status.className = "upload-status";
+  try{
+    const ext = file.name.split(".").pop().toLowerCase();
+    let text = "";
+    if(ext === "pdf"){
+      const buf = await file.arrayBuffer();
+      text = await extractFromPdf(buf);
+    } else if(ext === "docx"){
+      const buf = await file.arrayBuffer();
+      text = await extractFromDocx(buf);
+    } else if(ext === "txt"){
+      text = await extractFromTxt(file);
+    } else {
+      throw new Error("Unsupported file type");
+    }
+    if(!text.trim()) throw new Error("No readable text found in file");
+    textarea.value = text.trim();
+    status.textContent = "✓ Extracted from " + file.name;
+    status.className = "upload-status ok";
+  } catch(err){
+    status.textContent = "Couldn't read " + file.name + " — try pasting text instead";
+    status.className = "upload-status err";
+  }
+}
+
+document.getElementById("resumeFile").addEventListener("change", (e)=>{
+  if(e.target.files[0]) handleFileUpload(e.target.files[0], "resumeInput", "resumeFileStatus");
+});
+document.getElementById("jobFile").addEventListener("change", (e)=>{
+  if(e.target.files[0]) handleFileUpload(e.target.files[0], "jobInput", "jobFileStatus");
+});
+
+const sample = {
+  resume: `Data scientist with 2 years experience. Built ML pipelines using Python, Pandas, NumPy and Scikit-learn. Worked with SQL and MySQL for data extraction. Developed a deep learning model for NLP text classification using TensorFlow. Familiar with REST API design and basic AWS deployment.`,
+  job: `Looking for a Machine Learning Engineer proficient in Python, Deep Learning and NLP. Must have hands-on experience with TensorFlow or PyTorch, strong SQL skills, and comfort deploying models on AWS or GCP using Docker.`
+};
+
+document.getElementById("sampleBtn").addEventListener("click", ()=>{
+  document.getElementById("resumeInput").value = sample.resume;
+  document.getElementById("jobInput").value = sample.job;
+});
+
+document.getElementById("resetBtn").addEventListener("click", ()=>{
+  document.getElementById("resumeInput").value = "";
+  document.getElementById("jobInput").value = "";
+  document.getElementById("resumeFile").value = "";
+  document.getElementById("jobFile").value = "";
+  document.getElementById("resumeFileStatus").textContent = "";
+  document.getElementById("jobFileStatus").textContent = "";
+  document.getElementById("results").classList.remove("show");
+  document.getElementById("statusHint").textContent = "";
+});
+
+document.getElementById("scanBtn").addEventListener("click", ()=>{
+  const resumeText = document.getElementById("resumeInput").value.trim();
+  const jobText = document.getElementById("jobInput").value.trim();
+  const hint = document.getElementById("statusHint");
+
+  if(!resumeText || !jobText){
+    hint.textContent = "Paste both a resume and a job description first.";
+    return;
+  }
+  hint.textContent = "";
+
+  const btn = document.getElementById("scanBtn");
+  btn.disabled = true;
+
+  document.getElementById("scanA").classList.remove("active");
+  document.getElementById("scanB").classList.remove("active");
+  void document.getElementById("scanA").offsetWidth;
+  document.getElementById("scanA").classList.add("active");
+  document.getElementById("scanB").classList.add("active");
+
+  setTimeout(()=>{
+    const resumeSkills = extractSkills(resumeText);
+    const jobSkills = extractSkills(jobText);
+    const missing = jobSkills.filter(s=>!resumeSkills.includes(s));
+
+    const freqA = termFreq(tokenize(resumeText));
+    const freqB = termFreq(tokenize(jobText));
+    const score = Math.round(cosineSim(freqA, freqB)*100);
+
+    renderTags("resumeSkills", resumeSkills, "No listed skills detected");
+    renderTags("jobSkills", jobSkills, "No listed skills detected");
+    renderTags("missingSkills", missing, "Nothing missing — full coverage");
+
+    const [title, desc] = verdictFor(score);
+    document.getElementById("verdictTitle").textContent = title;
+    document.getElementById("verdictDesc").textContent = desc;
+
+    animateGauge(score);
+    document.getElementById("results").classList.add("show");
+    btn.disabled = false;
+  }, 950);
+});
+</script>
+</body>
+</html>
